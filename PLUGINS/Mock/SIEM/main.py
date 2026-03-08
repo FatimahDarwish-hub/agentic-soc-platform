@@ -22,10 +22,11 @@ class ELKSender:
         self.client = httpx.Client(verify=False, timeout=30.0)
 
     def send(self, batch, index_name):
-        payload = ""
+        lines = []
         for doc in batch:
-            payload += json.dumps({"index": {"_index": index_name}}) + "\n"
-            payload += json.dumps(doc) + "\n"
+            lines.append(json.dumps({"index": {"_index": index_name}}))
+            lines.append(json.dumps(doc))
+        payload = "\n".join(lines) + "\n"
 
         resp = self.client.post(
             self.url,
@@ -36,18 +37,24 @@ class ELKSender:
         if resp.status_code >= 400:
             raise Exception(f"ELK Error: {resp.text}")
 
+    def close(self):
+        self.client.close()
+
 
 class SplunkSender:
     def __init__(self):
         self.url = CONFIG.SPLUNK_HEC_URL
         self.headers = {"Authorization": f"Splunk {CONFIG.SPLUNK_TOKEN}"}
+        self.client = httpx.Client(verify=False, timeout=30.0)
 
     def send(self, batch, index_name):
         payload = "".join([json.dumps({"event": doc, "index": index_name}) for doc in batch])
-        with httpx.Client(verify=False) as client:
-            resp = client.post(self.url, content=payload, headers=self.headers)
-            if resp.status_code >= 400:
-                raise Exception(f"Splunk Error: {resp.text}")
+        resp = self.client.post(self.url, content=payload, headers=self.headers)
+        if resp.status_code >= 400:
+            raise Exception(f"Splunk Error: {resp.text}")
+
+    def close(self):
+        self.client.close()
 
 
 # --- 核心引擎 ---
