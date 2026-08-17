@@ -1,5 +1,7 @@
 import datetime
+import json
 
+from django.shortcuts import render
 from rest_framework.authtoken.models import Token
 from rest_framework.authtoken.serializers import AuthTokenSerializer
 from rest_framework.generics import UpdateAPIView, DestroyAPIView
@@ -8,9 +10,10 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from Core.Handle.currentuser import CurrentUser
+from Core.kpi import query_kpi_range
 from Lib.api import data_return
 from Lib.baseview import BaseView
-from Lib.configs import BASEAUTH_MSG_ZH, BASEAUTH_MSG_EN, EXPIRE_MINUTES
+from Lib.configs import BASEAUTH_MSG_ZH, BASEAUTH_MSG_EN, CODE_MSG_ZH, CODE_MSG_EN, EXPIRE_MINUTES
 from Lib.log import logger
 
 
@@ -61,3 +64,31 @@ class CurrentUserView(BaseView):
         user_info = CurrentUser.list(user)
         context = data_return(301, user_info, BASEAUTH_MSG_ZH.get(301), BASEAUTH_MSG_EN.get(301))
         return Response(context)
+
+
+def _parse_kpi_query_params(request):
+    end_str = request.GET.get('end') or request.query_params.get('end')
+    start_str = request.GET.get('start') or request.query_params.get('start')
+    severity = request.GET.get('severity') or request.query_params.get('severity')
+
+    end_date = datetime.datetime.strptime(end_str, "%Y-%m-%d").date() if end_str else datetime.date.today()
+    start_date = datetime.datetime.strptime(start_str, "%Y-%m-%d").date() if start_str else end_date - datetime.timedelta(days=6)
+    return start_date, end_date, severity
+
+
+class SocKpiView(BaseView):
+    def list(self, request, **kwargs):
+        start_date, end_date, severity = _parse_kpi_query_params(request)
+        result = query_kpi_range(start_date, end_date, severity)
+        context = data_return(200, result, CODE_MSG_ZH.get(200), CODE_MSG_EN.get(200))
+        return Response(context)
+
+
+def soc_kpi_dashboard(request):
+    start_date, end_date, severity = _parse_kpi_query_params(request)
+    result = query_kpi_range(start_date, end_date, severity)
+    return render(request, "soc_kpi_dashboard.html", {
+        "kpi_data_json": json.dumps(result),
+        "start": result["start"],
+        "end": result["end"],
+    })

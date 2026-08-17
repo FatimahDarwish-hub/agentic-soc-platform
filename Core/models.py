@@ -66,3 +66,28 @@ class DiyDictField(models.TextField):
     def value_to_string(self, obj):
         value = self._get_val_from_obj(obj)
         return self.get_db_prep_value(value)
+
+
+class SocKpiSnapshot(models.Model):
+    date = models.DateField(db_index=True)
+    severity = models.CharField(max_length=32, db_index=True)
+
+    ticket_count = models.IntegerField(default=0)
+    mtta_seconds = models.FloatField(null=True)
+    mttr_seconds = models.FloatField(null=True)
+
+    sla_breach_count = models.IntegerField(default=0)
+    sla_breach_pct = models.FloatField(null=True)
+
+    false_positive_count = models.IntegerField(default=0)
+    false_positive_pct = models.FloatField(null=True)
+
+    escalation_count = models.IntegerField(default=0)
+    escalation_pct = models.FloatField(null=True)
+
+    analyst_workload = DiyDictField(null=True, blank=True)
+
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ("date", "severity")

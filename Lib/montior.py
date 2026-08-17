@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 
+import datetime
 import importlib
 import threading
 import time
@@ -8,6 +9,7 @@ from typing import Callable
 from apscheduler.schedulers.background import BackgroundScheduler
 from django.contrib.auth.models import User
 
+from Core.kpi import compute_daily_kpis
 from Lib.baseplaybook import BasePlaybook
 from Lib.engine import Engine
 from Lib.log import logger
@@ -102,7 +104,27 @@ class MainMonitor(object):
 
         # engine
         self.engine.start()
+
+        self.MainScheduler.add_job(
+            self.run_daily_kpi_snapshot,
+            'cron',
+            hour=1,
+            minute=0,
+            id='soc_kpi_daily_snapshot',
+            replace_existing=True,
+        )
+        self.MainScheduler.start()
+
         logger.info("Background services started.")
+
+    @staticmethod
+    def run_daily_kpi_snapshot():
+        target_date = datetime.date.today() - datetime.timedelta(days=1)
+        try:
+            compute_daily_kpis(target_date)
+        except Exception as E:
+            logger.error(f"Failed to compute SOC KPI snapshot for {target_date}")
+            logger.exception(E)
 
     @staticmethod
     def subscribe_pending_playbook():

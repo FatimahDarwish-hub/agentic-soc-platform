@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>SOC KPI Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<style>
+    body { font-family: -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 0; padding: 24px; background: #0f1220; color: #e6e8f0; }
+    h1 { font-size: 20px; margin: 0 0 4px; }
+    .subtitle { color: #9aa0b4; margin: 0 0 24px; font-size: 13px; }
+    .filters { margin-bottom: 20px; }
+    .filters input { background: #1a1e33; border: 1px solid #2c3150; color: #e6e8f0; padding: 6px 10px; border-radius: 6px; margin-right: 8px; }
+    .filters button { background: #4d5bf9; border: none; color: white; padding: 7px 16px; border-radius: 6px; cursor: pointer; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-bottom: 28px; }
+    .card { background: #171b30; border: 1px solid #262b47; border-radius: 10px; padding: 16px; }
+    .card .label { font-size: 12px; color: #9aa0b4; text-transform: uppercase; letter-spacing: .04em; }
+    .card .value { font-size: 26px; font-weight: 600; margin-top: 6px; }
+    .card .sev { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: 999px; background: #262b47; margin-bottom: 8px; }
+    .charts { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+    .chart-box { background: #171b30; border: 1px solid #262b47; border-radius: 10px; padding: 16px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 28px; font-size: 13px; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #262b47; }
+    th { color: #9aa0b4; font-weight: 500; }
+</style>
+</head>
+<body>
+
+<h1>SOC KPI Dashboard</h1>
+<p class="subtitle">ServiceNow incidents · {{ start }} to {{ end }}</p>
+
+<div class="filters">
+    <input type="date" id="start-input" value="{{ start }}">
+    <input type="date" id="end-input" value="{{ end }}">
+    <button onclick="applyRange()">Update</button>
+</div>
+
+<div class="cards" id="summary-cards"></div>
+
+<div class="charts">
+    <div class="chart-box"><canvas id="mttaChart"></canvas></div>
+    <div class="chart-box"><canvas id="mttrChart"></canvas></div>
+    <div class="chart-box"><canvas id="slaChart"></canvas></div>
+    <div class="chart-box"><canvas id="volumeChart"></canvas></div>
+</div>
+
+<table id="workload-table">
+    <thead><tr><th>Analyst</th><th>Tickets Handled</th></tr></thead>
+    <tbody></tbody>
+</table>
+
+<script>
+const kpiData = {{ kpi_data_json|safe }};
+
+function applyRange() {
+    const start = document.getElementById('start-input').value;
+    const end = document.getElementById('end-input').value;
+    window.location.href = `?start=${start}&end=${end}`;
+}
+
+function fmtMinutes(seconds) {
+    if (seconds === null || seconds === undefined) return '—';
+    return (seconds / 60).toFixed(1) + ' min';
+}
+
+function fmtPct(pct) {
+    if (pct === null || pct === undefined) return '—';
+    return pct.toFixed(1) + '%';
+}
+
+const cardsEl = document.getElementById('summary-cards');
+kpiData.summary.forEach(row => {
+    cardsEl.innerHTML += `
+        <div class="card">
+            <span class="sev">${row.severity}</span>
+            <div class="label">Tickets</div>
+            <div class="value">${row.ticket_count}</div>
+        </div>
+        <div class="card">
+            <span class="sev">${row.severity}</span>
+            <div class="label">MTTA</div>
+            <div class="value">${fmtMinutes(row.mtta_seconds)}</div>
+        </div>
+        <div class="card">
+            <span class="sev">${row.severity}</span>
+            <div class="label">MTTR</div>
+            <div class="value">${fmtMinutes(row.mttr_seconds)}</div>
+        </div>
+        <div class="card">
+            <span class="sev">${row.severity}</span>
+            <div class="label">SLA Breach</div>
+            <div class="value">${fmtPct(row.sla_breach_pct)}</div>
+        </div>
+    `;
+});
+
+const workloadBody = document.querySelector('#workload-table tbody');
+const combinedWorkload = {};
+kpiData.summary.forEach(row => {
+    Object.entries(row.analyst_workload || {}).forEach(([analyst, count]) => {
+        combinedWorkload[analyst] = (combinedWorkload[analyst] || 0) + count;
+    });
+});
+Object.entries(combinedWorkload)
+    .sort((a, b) => b[1] - a[1])
+    .forEach(([analyst, count]) => {
+        workloadBody.innerHTML += `<tr><td>${analyst}</td><td>${count}</td></tr>`;
+    });
+
+const severities = [...new Set(kpiData.daily.map(d => d.severity))];
+const dates = [...new Set(kpiData.daily.map(d => d.date))].sort();
+const palette = ['#4d5bf9', '#f97066', '#f7b955', '#3ac6a8'];
+
+function seriesFor(field) {
+    return severities.map((sev, i) => ({
+        label: sev,
+        borderColor: palette[i % palette.length],
+        backgroundColor: palette[i % palette.length],
+        data: dates.map(date => {
+            const rec = kpiData.daily.find(d => d.date === date && d.severity === sev);
+            return rec ? rec[field] : null;
+        }),
+        spanGaps: true,
+    }));
+}
+
+function makeLineChart(canvasId, title, field, transform) {
+    new Chart(document.getElementById(canvasId), {
+        type: 'line',
+        data: {
+            labels: dates,
+            datasets: seriesFor(field).map(s => ({ ...s, data: s.data.map(transform) })),
+        },
+        options: {
+            plugins: { title: { display: true, text: title, color: '#e6e8f0' }, legend: { labels: { color: '#e6e8f0' } } },
+            scales: {
+                x: { ticks: { color: '#9aa0b4' }, grid: { color: '#262b47' } },
+                y: { ticks: { color: '#9aa0b4' }, grid: { color: '#262b47' } },
+            },
+        },
+    });
+}
+
+makeLineChart('mttaChart', 'MTTA (minutes)', 'mtta_seconds', v => v === null ? null : v / 60);
+makeLineChart('mttrChart', 'MTTR (minutes)', 'mttr_seconds', v => v === null ? null : v / 60);
+makeLineChart('slaChart', 'SLA Breach %', 'sla_breach_pct', v => v);
+
+new Chart(document.getElementById('volumeChart'), {
+    type: 'bar',
+    data: {
+        labels: dates,
+        datasets: seriesFor('ticket_count'),
+    },
+    options: {
+        plugins: { title: { display: true, text: 'Alert Volume by Severity', color: '#e6e8f0' }, legend: { labels: { color: '#e6e8f0' } } },
+        scales: {
+            x: { stacked: true, ticks: { color: '#9aa0b4' }, grid: { color: '#262b47' } },
+            y: { stacked: true, ticks: { color: '#9aa0b4' }, grid: { color: '#262b47' } },
+        },
+    },
+});
+</script>
+
+</body>
+</html>
